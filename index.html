@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CIM Text-to-CAD Workspace</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/loaders/STLLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 flex h-screen overflow-hidden">
+
+    <div class="w-1/3 bg-gray-800 p-6 flex flex-col justify-between border-r border-gray-700">
+        <div>
+            <h1 class="text-2xl font-bold text-blue-400 mb-2">CIM Engine v1.0</h1>
+            <p class="text-xs text-gray-400 mb-6">Generates functional, parametric production models via open-source LLM layers.</p>
+            
+            <label class="block text-sm font-medium mb-2 text-gray-300">Prompt Input Descriptor</label>
+            <textarea id="promptInput" rows="4" class="w-full p-3 bg-gray-900 border border-gray-700 rounded-lg text-sm text-gray-200 focus:outline-none focus:border-blue-500" placeholder="e.g., A simple cube of 40mm with a 10mm hole through the center..."></textarea>
+            
+            <button onclick="submitPrompt()" id="btnSubmit" class="w-full mt-4 bg-blue-600 hover:bg-blue-500 text-white font-medium py-2 rounded-lg transition duration-200">Compile Model</button>
+        </div>
+        
+        <div>
+            <label class="block text-sm font-medium mb-2 text-gray-300">Compiled CadQuery Script</label>
+            <pre id="codeOutput" class="w-full p-3 bg-gray-900 border border-gray-700 rounded-lg text-xs text-green-400 overflow-x-auto h-48 font-mono">Code output will render here...</pre>
+        </div>
+    </div>
+
+    <div id="canvasContainer" class="w-2/3 h-full bg-black relative">
+        <div id="loadingOverlay" class="hidden absolute inset-0 bg-black/70 flex items-center justify-center z-50">
+            <span class="text-lg font-medium tracking-wide text-blue-400 animate-pulse">Processing Mesh Matrices...</span>
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, controls, currentMesh;
+        const container = document.getElementById('canvasContainer');
+
+        // 1. Initialize the 3D Canvas Environment
+        function init3D() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x111827); // Deep dark gray background
+            
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.set(100, 100, 100); // Angle the camera to view the object in 3D isometric space
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer.domElement);
+            
+            // Allow the user to drag and rotate the object
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            
+            // Add lighting so the 3D object has visible shadows and highlights
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+            scene.add(hemiLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(100, 100, 50);
+            scene.add(dirLight);
+            
+            animate();
+        }
+
+        // 2. Continuous Loop to Re-render Frame updates (60 FPS)
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // 3. Send the Text Prompt to your FastAPI backend
+        async function submitPrompt() {
+            const prompt = document.getElementById('promptInput').value;
+            if(!prompt) return alert("Please enter a valid prompt description.");
+            
+            // Show "Processing..." message
+            document.getElementById('loadingOverlay').classList.remove('hidden');
+            
+            try {
+                const response = await fetch('http://localhost:8000/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: prompt })
+                });
+                
+                const data = await response.json();
+                if(data.status === "success") {
+                    // Show the generated Python code in the sidebar console box
+                    document.getElementById('codeOutput').innerText = data.code;
+                    // Force Three.js to pull the freshly made STL file
+                    loadSTL('http://localhost:8000' + data.file_url);
+                } else {
+                    alert("Compilation Error: " + data.detail);
+                }
+            } catch (err) {
+                alert("Cannot connect to FastAPI server. Make sure main.py is running!");
+            } finally {
+                document.getElementById('loadingOverlay').classList.add('hidden');
+            }
+        }
+
+        // 4. Read the raw STL geometric data and place it inside our 3D view space
+        function loadSTL(url) {
+            const loader = new THREE.STLLoader();
+            loader.load(url, function (geometry) {
+                // If an old 3D model is already on screen, clear it away first
+                if(currentMesh) scene.remove(currentMesh);
+                
+                // Color our CAD part industrial blue with crisp shading properties
+                const material = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.4, metalness: 0.2 });
+                currentMesh = new THREE.Mesh(geometry, material);
+                
+                geometry.center(); // Center the math model perfectly at (0, 0, 0)
+                scene.add(currentMesh);
+                
+                // Adjust camera view distances cleanly
+                camera.position.set(80, 80, 80);
+                controls.reset();
+            });
+        }
+
+        // Ensure resizing your browser window doesn't distort the 3D model perspective
+        window.addEventListener('resize', () => {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        });
+
+        // Initialize the empty viewport canvas upon page load
+        init3D();
+    </script>
+</body>
+</html>
